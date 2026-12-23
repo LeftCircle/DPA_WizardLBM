@@ -190,13 +190,28 @@ def independent_objects(hou, _cache_dir):
     creator = seed_attach.inputs()[0]
     parm(creator, "Object Name").set("lbm_grid_$SNOBJ")
     parm(creator, "Number of Objects").set(2)
-    parm(seed_attach, "Group").set("lbm_grid_0")
-    parm(seeded_reader, "Objects").set("lbm_grid_0")
-    unseeded_reader = hou.copyNodesTo((seeded_reader,), seeded_reader.parent())[0]
-    parm(unseeded_reader, "DOP Network").set(dop.path())
-    parm(unseeded_reader, "Objects").set("lbm_grid_1")
+    # Discover the actual names after a topology-only cook. Houdini 22.0.368
+    # starts $SNOBJ at 1 here, so don't assume a particular first suffix.
+    group = parm(seed_attach, "Group")
+    group.set("__lbm_probe_no_seed__")
+    parm(seeded_reader, "Objects").set("lbm_grid_*")
     hou.setFrame(1)
     parm(dop, "Reset Simulation").pressButton()
+    seeded_reader.geometry()
+    names = sorted(obj.name() for obj in dop.simulation().objects())
+    if len(names) != 2 or len(set(names)) != 2 or not all(
+            name.startswith("lbm_grid_") for name in names):
+        raise RuntimeError(f"Expected two distinct LBM DOP objects, found {names}")
+    seeded_name, unseeded_name = names
+    group.set(seeded_name)
+    parm(seeded_reader, "Objects").set(seeded_name)
+    unseeded_reader = hou.copyNodesTo((seeded_reader,), seeded_reader.parent())[0]
+    parm(unseeded_reader, "DOP Network").set(dop.path())
+    parm(unseeded_reader, "Objects").set(unseeded_name)
+    hou.setFrame(1)
+    parm(dop, "Reset Simulation").pressButton()
+    print(f"INFO independent-objects: seeded {seeded_name}, control {unseeded_name}",
+          flush=True)
 
     frames = tuple(range(1, 7))
     reference = list(reference_shapes(True, max_step=12))
@@ -210,6 +225,11 @@ def independent_objects(hou, _cache_dir):
             objects = [(obj.name(), sorted(obj.subData().keys()))
                        for obj in dop.simulation().objects()]
             raise RuntimeError(f"{error}; DOP objects and subdata: {objects}") from error
+        if frame == 1:
+            seed_owners = [obj.name() for obj in dop.simulation().objects()
+                           if "LBMInitialState" in obj.subData()]
+            if seed_owners != [seeded_name]:
+                raise RuntimeError(f"Expected seed data only on {seeded_name}, got {seed_owners}")
         require_match(unseeded_rows, rest,
                       f"unseeded object beside seeded object, frame {frame}")
         # Reading the other object must not alter or advance the first one.
