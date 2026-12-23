@@ -70,12 +70,12 @@ fixture and expected results with the scene and core verification agents.
   Richard one command to run and ask for the first failing stage or log.
   Do not report Houdini verification based on headless C++ tests alone.
 
-## Follow-on milestone: headless periodic D3Q27
+## Follow-on milestone: headless periodic D3Q19 and D3Q27
 
-Keep the verified D2Q9 Houdini workflow intact. Validate D3Q27 first on a
+Keep the verified D2Q9 Houdini workflow intact. Validate each 3D stencil first on a
 dense, unforced periodic lattice, with shared CPU/CUDA numerical operations
-and explicit population ordering. Check uniform equilibrium, body-diagonal
-wrap, finite values, and conservation for the unforced reference; compare
+and explicit population ordering. Check uniform equilibrium, face-diagonal wrap (D3Q19) or body-diagonal
+wrap (D3Q27), finite values, and conservation for the unforced reference; compare
 CUDA against CPU before treating either GPU performance or Houdini
 integration as verified. Walls, forces, free surfaces, and 3D Houdini
 output are separate milestones.

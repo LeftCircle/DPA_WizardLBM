@@ -102,3 +102,28 @@ ctest --test-dir build-cuda --output-on-failure -R dpalbm_cuda_d3q27_parity
 
 The CUDA parity test compares all populations and moments against the CPU
 reference. An unavailable device is reported as a skip, not a pass.
+
+## Headless periodic D3Q19
+
+Use `dpa_lbm::PeriodicD3Q19` from `periodic_d3q19.h`, or
+`dpa_lbm::cuda::PeriodicD3Q19` from `periodic_d3q19_cuda.h` with CUDA enabled.
+Both use the same 3D stepping implementation and API as D3Q27. D3Q19 uses
+the rest direction, six axes and twelve face diagonals; it omits D3Q27's
+eight body diagonals. Rest, axis and face-diagonal weights are 1/3, 1/18
+and 1/36, respectively. Neighbor wrapping is still periodic on X, Y and Z.
+
+The population snapshot order is `q + 19*(x + nx*(y + ny*z))`. Direction
+indices are the D3Q27 enumeration with the eight body diagonals removed;
+rest is 9 and the opposite of `q` is `18-q`. Use
+`cell_ops::d3q19_direction<double>(q)` for seed construction. D3Q19 stores
+about 30% fewer population values per cell than D3Q27; this is a storage
+difference, not a measured runtime speedup. The two lattices are not
+interchangeable in saved population data.
+
+```sh
+ctest --test-dir build-core --output-on-failure -R D3Q19
+ctest --test-dir build-cuda --output-on-failure -R dpalbm_cuda_d3q19_parity
+```
+
+As with D3Q27, this is a headless, unforced BGK baseline. It does not add a
+3D Houdini node. The CUDA test must run on a device to establish parity.
