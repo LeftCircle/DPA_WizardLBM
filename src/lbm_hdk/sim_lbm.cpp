@@ -1,44 +1,136 @@
 // Periodic D2Q9 DOP solver. State is owned by the DOP object's Geometry data.
 #include "lbm_substeps.h"
 
+#include <SIM/SIM_Error.h>
 #include <SIM/SIM_Geometry.h>
 #include <SIM/SIM_SingleSolver.h>
 #include <SIM/SIM_OptionsUser.h>
 #include <SIM/SIM_Object.h>
 #include <SIM/SIM_DopDescription.h>
 #include <SIM/SIM_PRMShared.h>
+#include <SIM/SIM_Utils.h>
 #include <GU/GU_Detail.h>
 #include <GU/GU_DetailHandle.h>
+#include <GA/GA_Attribute.h>
 #include <GA/GA_Handle.h>
+#include <GA/GA_Iterator.h>
 #include <PRM/PRM_Include.h>
 #include <UT/UT_DSOVersion.h>
 #include <UT/UT_IStream.h>
 #include <UT/UT_WorkBuffer.h>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <iomanip>
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace {
+constexpr char initialStateName[] = "LBMInitialState";
+constexpr int populationCount = dpa_lbm::LBMd2q9::N_LATTICE_POSITIONS;
+
+const GA_Attribute *findScalarPointAttribute(
+    const GU_Detail &geometry, const char *name, GA_StorageClass storage)
+{
+    const auto *attr = geometry.findPointAttribute(name);
+    return attr && attr->getStorageClass() == storage && attr->getTupleSize() == 1
+        && !attr->getIsArray() ? attr : nullptr;
+}
+
+// Match by explicit grid coordinates, never point order or positions. The
+// candidate lattice is private until validation and moment reconstruction finish.
+std::string readInitialPopulations(const GU_Detail &geometry, dpa_lbm::LBMData &candidate)
+{
+    const int nx = candidate.dimension(0);
+    const int ny = candidate.dimension(1);
+    const auto cellCount = static_cast<std::size_t>(nx) * ny;
+    if (geometry.getNumPoints() != static_cast<GA_Size>(cellCount))
+        return "LBMInitialState must contain Grid Width times Grid Height points.";
+
+    const GA_ROHandleID gridX(findScalarPointAttribute(geometry, "grid_x", GA_STORECLASS_INT));
+    const GA_ROHandleID gridY(findScalarPointAttribute(geometry, "grid_y", GA_STORECLASS_INT));
+    if (!gridX.isValid() || !gridY.isValid())
+        return "LBMInitialState requires scalar integer point attributes grid_x and grid_y.";
+
+    std::array<GA_ROHandleD, populationCount> populations;
+    for (int q = 0; q < populationCount; ++q) {
+        const auto name = std::string("f") + std::to_string(q);
+        populations[q].bind(findScalarPointAttribute(geometry, name.c_str(), GA_STORECLASS_FLOAT));
+        if (!populations[q].isValid())
+            return "LBMInitialState requires scalar float point attribute " + name + ".";
+    }
+
+    std::vector<unsigned char> seen(cellCount, 0);
+    for (GA_Iterator it(geometry.getPointRange()); !it.atEnd(); ++it) {
+        const GA_Offset pt = *it;
+        const auto x = gridX.get(pt);
+        const auto y = gridY.get(pt);
+        if (x < 0 || y < 0 || x >= nx || y >= ny)
+            return "LBMInitialState contains grid coordinates outside the configured grid.";
+        const auto index = static_cast<std::size_t>(y) * nx + x;
+        if (seen[index])
+            return "LBMInitialState contains duplicate grid coordinates.";
+        seen[index] = 1;
+
+        double rho = 0.0;
+        for (int q = 0; q < populationCount; ++q) {
+            const double f = populations[q].get(pt);
+            if (!std::isfinite(f))
+                return "LBMInitialState contains a non-finite population.";
+            candidate.set_f(static_cast<int>(x), static_cast<int>(y), q, f);
+            rho += f;
+        }
+        if (!std::isfinite(rho) || rho <= 0.0)
+            return "LBMInitialState requires positive, finite density (sum of f0 through f8) in every cell.";
+    }
+    return {};
+}
+
 class SIM_LBMData : public SIM_Geometry {
 public:
     bool initialized() const { return bool(data); }
-    void initialize(int nx, int ny, double rho, double ux, double uy, double tau, double rate, double spacing, double bump) {
-        data = std::make_shared<dpa_lbm::LBMData>(nx, ny, 9);
-        data->set_all_density(rho);
-        data->set_all_velocity(ux, uy);
-        for (int y=0; y<ny; ++y) for (int x=0; x<nx; ++x) {
-            data->set_acceleration(x,y,pba::vec2d(0,0));
-            // A localized density perturbation provides a visible nonuniform test.
-            if (x >= nx/3 && x < 2*nx/3 && y >= ny/3 && y < 2*ny/3)
-                data->set_density(x,y,rho*(1.0+bump));
-        }
-        relaxation = tau; steps_per_second = rate; cell_size = spacing; remainder = 0;
+    std::string initialize(int nx, int ny, double rho, double ux, double uy, double tau,
+                           double rate, double spacing, double bump, const SIM_Geometry *initialState)
+    {
+        auto candidate = std::make_shared<dpa_lbm::LBMData>(nx, ny, populationCount);
+        for (int y=0; y<ny; ++y) for (int x=0; x<nx; ++x)
+            candidate->set_acceleration(x,y,pba::vec2d(0,0));
+
         auto lattice=std::make_shared<dpa_lbm::LBMd2q9>(1.0,tau);
-        auto eq=std::make_shared<dpa_lbm::LBM_EquilibriumFunction>();
-        dpa_lbm::SetToEquilibrium(lattice,data,eq).solve();
+        if (initialState) {
+            {
+                // Keep the const SIM geometry locked only while reading its point attributes.
+                const SIM_GeometryAutoReadLock lock(initialState);
+                const auto *geometry = lock.getGdp();
+                if (!geometry)
+                    return "LBMInitialState has no readable geometry.";
+                if (auto error = readInitialPopulations(*geometry, *candidate); !error.empty())
+                    return error;
+            }
+            dpa_lbm::MomentUpdatePeriodicD2Q9(lattice,candidate).solve();
+            for (int y=0; y<ny; ++y) for (int x=0; x<nx; ++x) {
+                const auto &u = candidate->velocity(x,y);
+                if (!std::isfinite(u.X()) || !std::isfinite(u.Y()))
+                    return "LBMInitialState produces non-finite lattice velocity.";
+            }
+        } else {
+            candidate->set_all_density(rho);
+            candidate->set_all_velocity(ux, uy);
+            // A localized density perturbation provides a visible nonuniform test.
+            for (int y=ny/3; y<2*ny/3; ++y) for (int x=nx/3; x<2*nx/3; ++x)
+                candidate->set_density(x,y,rho*(1.0+bump));
+            auto eq=std::make_shared<dpa_lbm::LBM_EquilibriumFunction>();
+            dpa_lbm::SetToEquilibrium(lattice,candidate,eq).solve();
+        }
+
+        data = std::move(candidate);
+        relaxation = tau; steps_per_second = rate; cell_size = spacing; remainder = 0;
         handleModification();
+        return {};
     }
     bool advance(double seconds) {
         if (!data || !std::isfinite(seconds) || seconds < 0) return false;
@@ -144,9 +236,36 @@ protected:
         if (!state) state=SIM_DATA_CREATE(obj,"Geometry",SIM_LBMData,0);
         if (!state) return SIM_SOLVER_FAIL;
         if (isnew || !state->initialized()) {
-            int nx=getNx(), ny=getNy(); double rho=getRho(), ux=getUx(), uy=getUy(), tau=getTau(), rate=getRate(), spacing=getSpacing(), bump=getBump();
-            if (nx<2 || nx>1024 || ny<2 || ny>1024 || !std::isfinite(rho) || rho<=0 || !std::isfinite(ux) || !std::isfinite(uy) || !std::isfinite(tau) || tau<0.51 || !std::isfinite(rate) || rate<=0 || !std::isfinite(spacing) || spacing<=0 || !std::isfinite(bump) || bump<=-1) return SIM_SOLVER_FAIL;
-            state->initialize(nx,ny,rho,ux,uy,tau,rate,spacing,bump);
+            const auto *rawInitialState = obj.getConstNamedSubData(initialStateName);
+            const auto *initialState = SIM_DATA_CASTCONST(rawInitialState, SIM_Geometry);
+            if (rawInitialState && !initialState) {
+                addError(&obj, SIM_MESSAGE, "LBMInitialState must be Geometry data.", UT_ERROR_ABORT);
+                return SIM_SOLVER_FAIL;
+            }
+            const int nx=getNx(), ny=getNy();
+            const double tau=getTau(), rate=getRate(), spacing=getSpacing();
+            if (nx<2 || nx>1024 || ny<2 || ny>1024 || !std::isfinite(tau) || tau<0.51
+                || !std::isfinite(rate) || rate<=0 || !std::isfinite(spacing) || spacing<=0) {
+                addError(&obj, SIM_MESSAGE,
+                         "Grid dimensions must be 2 through 1024, tau must be at least 0.51, and rate and spacing must be positive and finite.",
+                         UT_ERROR_ABORT);
+                return SIM_SOLVER_FAIL;
+            }
+
+            const double rho=getRho(), ux=getUx(), uy=getUy(), bump=getBump();
+            if (!initialState && (!std::isfinite(rho) || rho<=0 || !std::isfinite(ux)
+                || !std::isfinite(uy) || !std::isfinite(bump) || bump<=-1)) {
+                addError(&obj, SIM_MESSAGE,
+                         "Equilibrium initialization needs positive density, finite velocity and density perturbation greater than -1.",
+                         UT_ERROR_ABORT);
+                return SIM_SOLVER_FAIL;
+            }
+
+            const auto error = state->initialize(nx,ny,rho,ux,uy,tau,rate,spacing,bump,initialState);
+            if (!error.empty()) {
+                addError(&obj, SIM_MESSAGE, error.c_str(), UT_ERROR_ABORT);
+                return SIM_SOLVER_FAIL;
+            }
             return SIM_SOLVER_SUCCESS;
         }
         return state->advance(dt) ? SIM_SOLVER_SUCCESS : SIM_SOLVER_FAIL;

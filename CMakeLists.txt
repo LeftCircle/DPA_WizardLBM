@@ -225,6 +225,8 @@ endif()
 
 if(BUILD_TESTING)
 
+    enable_testing()
+
     include(FetchContent)
 
     FetchContent_Declare(
