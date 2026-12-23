@@ -29,7 +29,8 @@ with equilibrium. Preserve the periodic stepping and per-object SIM state.
 
 Split the work so one agent owns DOP initialization and its input contract,
 another owns the example network or reproducible scene builder, and another
-owns independent verification. Agree on the input and node contract before
+owns independent headless core verification. The Houdini Verification Agent
+owns local `hython` setup and integration verification. Agree on the input and node contract before
 making dependent edits. One integrator owns the merged result; the scene and
 verification work may proceed against the existing prototype or a test fixture
 until the new input is ready.
@@ -43,6 +44,31 @@ units. Compare expected populations or moments after a known step count with
 the headless core. Record the Houdini version, exact commands, scene and
 observations. If the HDK or Houdini runtime is missing, report which checks
 remain blocked; a headless pass does not complete this milestone.
+
+### Houdini Verification Agent
+
+Own the reproducible test run on Richard's Houdini machine. Coordinate the
+fixture and expected results with the scene and core verification agents.
+
+- **Set up:** Identify the intended local Houdini version and source that
+  installation's environment. Verify `hython`, the HDK CMake package, a
+  compatible compiler and an available Houdini license. Load both project
+  plug-ins from a scratch DSO directory with a temporary
+  `HOUDINI_USER_PREF_DIR` containing the literal `__HVER__` token. Verify
+  which plug-ins loaded. Do not alter normal preferences, install globally,
+  or change licensing settings.
+- **Run:** Own and maintain `examples/houdini/run_periodic_smoke.sh` and its
+  `hython` runner on the milestone branch. Check SOP and DOP registration,
+  generate the equilibrium and seeded scenes, and verify initialization,
+  one-step wrapping on both axes, and point attributes. Save passing scenes
+  and logs to scratch. Track reset/replay, substep equivalence, cache
+  continuation and object isolation separately; the one-step runner is
+  not evidence that those checks passed.
+- **Report:** Record the commit, Houdini build, command, and first failing
+  stage (setup, build, registration, scene cook or assertion). With
+  authorized access, run on the local machine. If it is unavailable, give
+  Richard one command to run and ask for the first failing stage or log.
+  Do not report Houdini verification based on headless C++ tests alone.
 
 ## Component boundaries
 
