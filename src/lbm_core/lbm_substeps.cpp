@@ -1,4 +1,5 @@
 #include "lbm_substeps.h"
+#include "periodic_cell_ops.h"
 
 
 
@@ -41,8 +42,9 @@ void LocalCollision::_local_collision(int i, int j, int q){
     // TODO -> not the most efficient to get density and vel for each lattice point
     auto dens = _data->get_density(i, j);
     auto u = _data->velocity(i, j);
-    _data->fstar(q, i, j) = _data->get_f(i, j, q) - _lattice->dt_over_tau() * 
-                           (_data->get_f(i, j, q) - _feq_func->solve(*_lattice, dens, u, q));
+    _data->fstar(q, i, j) = cell_ops::bgk(_data->get_f(i, j, q),
+                                         _feq_func->solve(*_lattice, dens, u, q),
+                                         _lattice->dt_over_tau());
 }
 
 // Streaming
@@ -50,24 +52,26 @@ void PeriodicPropagation::solve() {
     auto periodic = [&](int i, int j, int k){
         const auto nx = _data->dimension(0);
         const auto ny = _data->dimension(1);
-        int ni = (i + static_cast<int>(_lattice->get_velocity(k)[0]) + nx) % nx;
-        int nj = (j + static_cast<int>(_lattice->get_velocity(k)[1]) + ny) % ny;
+        const auto c = _lattice->get_velocity(k);
+        const int ni = cell_ops::wrap(i + static_cast<int>(c[0]), nx);
+        const int nj = cell_ops::wrap(j + static_cast<int>(c[1]), ny);
         _data->set_f(ni, nj, k, _data->get_fstar(i, j, k));
     };
     _data->for_each(periodic);
 }
 
 void MomentUpdatePeriodicD2Q9::solve() {
+    constexpr auto stencil = cell_ops::d2q9<double>();
     auto d2q9_moments = [&](int i, int j){
         auto& f = _data->f;
         const double* q_block = f.data() + f.index(0, i, j);
-        _data->dens(i, j) = std::accumulate(q_block, q_block + _lattice->n_lattice_positions(), 0.0);
-        if (_data->dens(i, j) == 0){
+        const auto m = cell_ops::moments_d2q9(q_block, stencil);
+        _data->dens(i, j) = m.rho;
+        if (m.rho == 0) {
             _data->set_velocity(i, j, {});
         } else {
-            double x = (f(1, i, j) + f(5, i, j) + f(8, i, j) - (f(3,i,j) + f(6,i,j) + f(7,i,j))) / _data->dens(i,j); 
-            double y = (f(2, i, j) + f(5, i, j) + f(6, i, j) - (f(4,i,j) + f(7,i,j) + f(8,i,j))) / _data->dens(i,j);
-            _data->set_velocity(i, j, pba::vec2d(x, y) + _data->get_acceleration(i, j) * _lattice->dt() * 0.5);
+            _data->set_velocity(i, j, pba::vec2d(m.ux, m.uy) +
+                _data->get_acceleration(i, j) * _lattice->dt() * 0.5);
         }
     };
     _data->for_each_node(d2q9_moments);

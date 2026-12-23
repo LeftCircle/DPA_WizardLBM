@@ -20,6 +20,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY
 # OpenImageIO / OpenGL dependencies.
 option(DPALBM_BUILD_VIEWER "Build the standalone LBM viewer" ON)
 option(DPALBM_BUILD_HDK "Build the Houdini HDK plugin" OFF)
+option(DPALBM_BUILD_CUDA "Build the headless CUDA periodic D2Q9 backend" OFF)
 
 find_package(OpenMP REQUIRED)
 
@@ -100,6 +101,37 @@ target_link_libraries(dpalbm_core
 set_target_properties(dpalbm_core PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
+
+# ------------------------------------------------------------
+# Optional headless CUDA backend (not linked into Houdini or the viewer)
+# ------------------------------------------------------------
+
+if(DPALBM_BUILD_CUDA)
+    include(CheckLanguage)
+    check_language(CUDA)
+    if(NOT CMAKE_CUDA_COMPILER)
+        message(FATAL_ERROR "DPALBM_BUILD_CUDA=ON requires a CUDA compiler. Set CMAKE_CUDA_COMPILER or disable DPALBM_BUILD_CUDA.")
+    endif()
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+
+    add_library(dpalbm_cuda STATIC src/lbm_cuda/periodic_d2q9_cuda.cu)
+    target_include_directories(dpalbm_cuda
+        PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+               "${CMAKE_CURRENT_SOURCE_DIR}/include/lbm_cuda"
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/lbm_core"
+    )
+    target_link_libraries(dpalbm_cuda PRIVATE CUDA::cudart)
+    set_target_properties(dpalbm_cuda PROPERTIES
+        CUDA_STANDARD 17
+        CUDA_STANDARD_REQUIRED ON
+        CUDA_EXTENSIONS OFF
+        POSITION_INDEPENDENT_CODE ON
+    )
+
+    add_executable(dpalbm_cuda_bench benchmarks/periodic_d2q9_cuda_bench.cpp)
+    target_link_libraries(dpalbm_cuda_bench PRIVATE dpalbm_cuda dpalbm_core)
+endif()
 
 # ------------------------------------------------------------
 # HDK
@@ -243,6 +275,15 @@ if(BUILD_TESTING)
     file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp"
     )
+
+    list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/gpu/")
+
+    if(DPALBM_BUILD_CUDA)
+        add_executable(dpalbm_cuda_parity tests/gpu/test_periodic_d2q9_cuda.cpp)
+        target_link_libraries(dpalbm_cuda_parity PRIVATE dpalbm_cuda dpalbm_core)
+        add_test(NAME dpalbm_cuda_parity COMMAND dpalbm_cuda_parity)
+        set_tests_properties(dpalbm_cuda_parity PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
 
     add_executable(dpalbm_tests
         ${TEST_SOURCES}
