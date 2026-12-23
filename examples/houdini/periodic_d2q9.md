@@ -5,6 +5,22 @@ the named initial-population input. Install and load the plug-ins following
 [the HDK README](../../README_HDK_LBM.md). The recipe's Houdini execution
 needs to be checked against the target Houdini build.
 
+## Run without the GUI (Linux)
+
+From a checkout of the milestone branch, run:
+
+    bash examples/houdini/run_periodic_smoke.sh /opt/hfs22.0.368
+
+Replace the path with your installed Houdini build. The script stages the
+committed checkout in a temporary directory, directs both DSOs there, and
+runs separate `hython` processes for the equilibrium and seeded scenes.
+It checks registration and all 48 points at initialization and one step,
+and saves a scene for each passing case. It prints the output directory
+and an isolated launch command for optional inspection. Failures exit nonzero.
+This is a first-step smoke test, not the cache-reload or substep checks below.
+A local Houdini runtime and license are required; cloud validation cannot
+replace the first run against the target build.
+
 ## 1. Make the periodic baseline
 
 1. Set project FPS to **24**. At object level create a **DOP Network** named
