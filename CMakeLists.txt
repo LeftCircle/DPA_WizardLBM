@@ -20,7 +20,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY
 # OpenImageIO / OpenGL dependencies.
 option(DPALBM_BUILD_VIEWER "Build the standalone LBM viewer" ON)
 option(DPALBM_BUILD_HDK "Build the Houdini HDK plugin" OFF)
-option(DPALBM_BUILD_CUDA "Build the headless CUDA periodic D2Q9 backend" OFF)
+option(DPALBM_BUILD_CUDA "Build the headless CUDA periodic D2Q9 and D3Q27 backends" OFF)
 
 find_package(OpenMP REQUIRED)
 
@@ -115,7 +115,10 @@ if(DPALBM_BUILD_CUDA)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
 
-    add_library(dpalbm_cuda STATIC src/lbm_cuda/periodic_d2q9_cuda.cu)
+    add_library(dpalbm_cuda STATIC
+        src/lbm_cuda/periodic_d2q9_cuda.cu
+        src/lbm_cuda/periodic_d3q27_cuda.cu
+    )
     target_include_directories(dpalbm_cuda
         PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
                "${CMAKE_CURRENT_SOURCE_DIR}/include/lbm_cuda"
@@ -283,6 +286,11 @@ if(BUILD_TESTING)
         target_link_libraries(dpalbm_cuda_parity PRIVATE dpalbm_cuda dpalbm_core)
         add_test(NAME dpalbm_cuda_parity COMMAND dpalbm_cuda_parity)
         set_tests_properties(dpalbm_cuda_parity PROPERTIES SKIP_RETURN_CODE 77)
+
+        add_executable(dpalbm_cuda_d3q27_parity tests/gpu/test_periodic_d3q27_cuda.cpp)
+        target_link_libraries(dpalbm_cuda_d3q27_parity PRIVATE dpalbm_cuda dpalbm_core)
+        add_test(NAME dpalbm_cuda_d3q27_parity COMMAND dpalbm_cuda_d3q27_parity)
+        set_tests_properties(dpalbm_cuda_d3q27_parity PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
     add_executable(dpalbm_tests

@@ -68,3 +68,37 @@ the current CPU selection.
 References: [NanoVDB accessors](https://github.com/AcademySoftwareFoundation/openvdb/blob/master/nanovdb/nanovdb/NanoVDB.h),
 [NanoVDB CUDA buffer](https://github.com/AcademySoftwareFoundation/openvdb/blob/master/nanovdb/nanovdb/cuda/DeviceBuffer.h),
 and [CUDA host compiler requirements](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/).
+
+## Headless periodic D3Q27
+
+The CPU core exposes `dpa_lbm::PeriodicD3Q27` (include
+`periodic_d3q27.h`); the optional CUDA library exposes
+`dpa_lbm::cuda::PeriodicD3Q27` (include `periodic_d3q27_cuda.h`).
+Both accept an explicit population vector to `upload()`, advance with
+`step(count)`, and expose `download_populations()` and
+`download_moments()`. The latter returns density and all three lattice
+velocity components in cell order. CPU uses `ArrayND<double,4>`; CUDA
+keeps direction-major population buffers and transfers only at explicit
+upload/download calls. CUDA steps are asynchronous; synchronize or download
+to surface runtime errors.
+
+This milestone uses the standard tensor-product D3Q27 weights and second-order
+isothermal BGK equilibrium, with `dx = dt = 1`, `c_s² = 1/3`, and wraparound
+on X, Y and Z. Positive extents and finite `tau >= 0.51` are required.
+The relaxation floor is not a stability guarantee. There is no forcing,
+solid boundary, free surface, or Houdini/View integration yet.
+
+For seeds and snapshots, use `q + 27*(x + nx*(y + ny*z))`, with
+`q = (cx+1) + 3*(cy+1) + 9*(cz+1)`. Rest is direction 13; direction
+26 is the positive XYZ diagonal. CPU and CUDA use the same direction order.
+
+Run the headless checks after building with `BUILD_TESTING=ON`:
+
+```sh
+ctest --test-dir build-core --output-on-failure -R D3Q27
+# With DPALBM_BUILD_CUDA=ON, requires a CUDA device to count as a pass:
+ctest --test-dir build-cuda --output-on-failure -R dpalbm_cuda_d3q27_parity
+```
+
+The CUDA parity test compares all populations and moments against the CPU
+reference. An unavailable device is reported as a skip, not a pass.

@@ -1,5 +1,6 @@
 #include "periodic_d2q9_cuda.h"
 #include "periodic_cell_ops.h"
+#include "cuda_periodic_detail.cuh"
 
 #include <cuda_runtime.h>
 
@@ -21,80 +22,17 @@ using cell_ops::moments_d2q9;
 using cell_ops::wrap;
 
 constexpr int directions = 9;
-constexpr int threads_per_block = 256;
+using detail::check;
+using detail::Resources;
+using detail::DeviceGuard;
+using detail::PopulationView;
+using detail::first_thread_index;
+using detail::thread_stride;
+using detail::threads_per_block;
+using detail::block_count;
 constexpr std::size_t scalars_per_cell = 2 * directions + 3;
 constexpr double inv_cs2 = 3.0;
 constexpr double inv_cs4 = 9.0;
-
-void check(cudaError_t status, const char* action)
-{
-    if (status != cudaSuccess)
-        throw std::runtime_error(std::string(action) + ": " + cudaGetErrorString(status));
-}
-
-class DeviceGuard {
-public:
-    explicit DeviceGuard(int device)
-    {
-        check(cudaGetDevice(&previous_), "cudaGetDevice");
-        if (device != previous_) {
-            check(cudaSetDevice(device), "cudaSetDevice");
-            restore_ = true;
-        }
-    }
-
-    ~DeviceGuard()
-    {
-        if (restore_)
-            (void)cudaSetDevice(previous_);
-    }
-
-    DeviceGuard(const DeviceGuard&) = delete;
-    DeviceGuard& operator=(const DeviceGuard&) = delete;
-
-private:
-    int previous_ = 0;
-    bool restore_ = false;
-};
-
-class Resources {
-public:
-    explicit Resources(std::size_t bytes)
-    {
-        check(cudaGetDevice(&device), "cudaGetDevice");
-        check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), "cudaStreamCreateWithFlags");
-        void* memory = nullptr;
-        const auto status = cudaMalloc(&memory, bytes);
-        if (status != cudaSuccess) {
-            (void)cudaStreamDestroy(stream);
-            check(status, "cudaMalloc periodic D2Q9 state");
-        }
-        storage = static_cast<double*>(memory);
-    }
-
-    ~Resources()
-    {
-        // Destruction cannot report CUDA errors; synchronize explicitly when
-        // error reporting is required. Release on the owning device.
-        int previous = device;
-        const auto got_previous = cudaGetDevice(&previous);
-        const bool switched = got_previous != cudaSuccess || previous != device;
-        if (switched && cudaSetDevice(device) != cudaSuccess)
-            return;
-        (void)cudaStreamSynchronize(stream);
-        (void)cudaFree(storage);
-        (void)cudaStreamDestroy(stream);
-        if (switched && got_previous == cudaSuccess)
-            (void)cudaSetDevice(previous);
-    }
-
-    Resources(const Resources&) = delete;
-    Resources& operator=(const Resources&) = delete;
-
-    int device = 0;
-    cudaStream_t stream = nullptr;
-    double* storage = nullptr;
-};
 
 std::size_t checked_cell_count(int nx, int ny)
 {
@@ -118,17 +56,6 @@ double checked_omega(double tau)
 
 // Both views are non-owning PODs. On the GPU each direction is contiguous,
 // while the public API interleaves all directions of a cell.
-template<class Scalar>
-struct PopulationView {
-    Scalar* ptr;
-    std::size_t cells;
-
-    __device__ Scalar& operator()(int q, std::size_t cell) const
-    {
-        return ptr[static_cast<std::size_t>(q) * cells + cell];
-    }
-};
-
 struct MomentView {
     double* rho;
     double* ux;
@@ -141,16 +68,6 @@ struct MomentView {
         uy[cell] = m.uy;
     }
 };
-
-__device__ std::size_t first_thread_index()
-{
-    return static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-}
-
-__device__ std::size_t thread_stride()
-{
-    return static_cast<std::size_t>(gridDim.x) * blockDim.x;
-}
 
 __global__ void initialize_moments(PopulationView<const double> f, MomentView m,
                                    D2Q9<double> stencil)
@@ -199,12 +116,6 @@ __global__ void pull_and_recover(PopulationView<const double> fstar, PopulationV
         }
         m.set(cell, moments_d2q9(populations, stencil));
     }
-}
-
-int block_count(std::size_t cells)
-{
-    const auto blocks = (cells - 1) / threads_per_block + 1;
-    return static_cast<int>(std::min(blocks, std::size_t{65535}));
 }
 
 } // namespace
