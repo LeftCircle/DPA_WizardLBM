@@ -56,7 +56,7 @@ def set_seed_source(node, sop_path):
     set_menu(handles["defaultparmop"], "Set Initial")
 
 
-def setup(hou, seeded):
+def setup(hou, seeded, *, nx=8, ny=6, tau=2, spacing=0.25, seed_sop=None):
     for category, name in ((hou.sopNodeTypeCategory(), "dpa_lbm_demo"),
                            (hou.dopNodeTypeCategory(), "dpa_lbm_solver")):
         if hou.nodeType(category, name) is None:
@@ -76,23 +76,25 @@ def setup(hou, seeded):
     parm(empty, "Solve on Creation Frame").set(1)
     upstream = empty
     if seeded:
-        seed_obj = obj.createNode("geo", "lbm_seed", run_init_scripts=False)
-        seed = seed_obj.createNode("python", "make_seed")
-        seed.parm("python").set(Path(__file__).with_name(
-            "periodic_d2q9_seed.py").read_text(encoding="utf-8"))
-        out_seed = seed_obj.createNode("null", "OUT_LBM_SEED")
-        out_seed.setInput(0, seed)
-        if len(out_seed.geometry().points()) != 48:
-            raise RuntimeError(f"{seed.path()}: expected 48 seed points; {seed.errors()}")
+        if seed_sop is None:
+            seed_obj = obj.createNode("geo", "lbm_seed", run_init_scripts=False)
+            seed = seed_obj.createNode("python", "make_seed")
+            seed.parm("python").set(Path(__file__).with_name(
+                "periodic_d2q9_seed.py").read_text(encoding="utf-8"))
+            out_seed = seed_obj.createNode("null", "OUT_LBM_SEED")
+            out_seed.setInput(0, seed)
+            if len(out_seed.geometry().points()) != 48:
+                raise RuntimeError(f"{seed.path()}: expected 48 seed points; {seed.errors()}")
+            seed_obj.layoutChildren()
+            seed_sop = out_seed
         geo = dop.createNode("sopgeo", "attach_seed")
         geo.setInput(0, empty)
-        set_seed_source(geo, out_seed.path())
-        seed_obj.layoutChildren()
+        set_seed_source(geo, seed_sop.path())
         upstream = geo
 
     solver = dop.createNode("dpa_lbm_solver", "periodic_d2q9")
-    for name, value in dict(nx=8, ny=6, rho=1, ux=0, uy=0, tau=2,
-                            rate=24, spacing=0.25, bump=0).items():
+    for name, value in dict(nx=nx, ny=ny, rho=1, ux=0, uy=0, tau=tau,
+                            rate=24, spacing=spacing, bump=0).items():
         solver.parm(name).set(value)
     solver.setInput(0, upstream)
     outputs = [n for n in dop.children() if n.type().name() == "output"]
