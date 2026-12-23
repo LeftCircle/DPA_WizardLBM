@@ -148,11 +148,11 @@ directories for core tests, viewer and HDK.
 
 Catch2 v3.8.1 is fetched at configure time. For offline builds, pass
 `-DFETCHCONTENT_SOURCE_DIR_CATCH2=/path/to/Catch2-v3.8.1`. Check CTest discovery
-before relying on it. At the audited baseline, it registers zero tests even
-though the binary runs; use that binary, not the checked-in `test_runner`.
-After CTest registration is fixed, run `ctest --test-dir <build>
---output-on-failure` and treat zero tests as a failure. Do not count disabled
-cases or assertion-free placeholders as coverage.
+before relying on it. With `BUILD_TESTING=ON`, run
+`ctest --test-dir <build> --output-on-failure` and treat zero tests as a
+failure. Run the newly built test binary directly when debugging discovery;
+do not use the checked-in `test_runner`. Do not count disabled cases or
+assertion-free placeholders as coverage.
 
 For numerical work, add small, deterministic cases on the active solver path.
 Start with equilibrium preservation and exact periodic wraparound. Test finite
