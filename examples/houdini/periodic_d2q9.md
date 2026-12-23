@@ -14,8 +14,10 @@ From a checkout of the milestone branch, run:
 Replace the path with your installed Houdini build. The script stages the
 committed checkout in a temporary directory, directs both DSOs there, and
 runs separate `hython` processes for the equilibrium and seeded scenes.
-It checks registration and all 48 points at initialization and one step,
-and saves a scene for each passing case. It prints the output directory
+It checks registration and all 48 points on two consecutive frames,
+and saves a scene for each passing case. The seeded case identifies whether
+frame 1 exposes the initial state or one lattice step, then requires frame 2
+to match exactly one further step of the independent reference. It prints the output directory
 and an isolated launch command for optional inspection. Failures exit nonzero.
 This is a first-step smoke test, not the cache-reload or substep checks below.
 A local Houdini runtime and license are required; cloud validation cannot
@@ -97,9 +99,10 @@ the +X/+Y offset across **both** periodic edges to `(0,0)`. The opposite
 diagonal streams to `(6,4)`, and the resting offset stays at `(7,5)`.
 
 Compare the Geometry Spreadsheet at the initial state and after exactly
-one lattice step. With the settings above, the frame after the
-initialization frame is expected to contain that step. The second and third
-columns below describe the imported point attributes after one step:
+one lattice step. Do not assume the first visible frame is the unadvanced state: in Houdini
+22.0.368, the headless DOP Import exposed the one-step corner signal on frame
+1. The second and third columns below describe the imported point attributes
+after one lattice step, regardless of the displayed frame number:
 
 | Cell | `density` | `v` (Houdini units/second) |
 |---|---:|---|

@@ -116,40 +116,92 @@ def setup(hou, seeded):
     return reader, solver
 
 
-def expected(x, y, stepped, seeded):
-    if stepped and seeded:
-        diagonal = 6 * 0.01 / 1.01
-        if (x, y) == (0, 0):
-            return (1.01, diagonal, diagonal, 0.0)
-        if (x, y) == (6, 4):
-            return (1.01, -diagonal, -diagonal, 0.0)
-        if (x, y) == (7, 5):
-            return (0.98, 0.0, 0.0, 0.0)
-    return (1.0, 0.0, 0.0, 0.0)
+NX, NY = 8, 6
+DIRECTIONS = ((0, 0), (1, 0), (0, 1), (-1, 0), (0, -1),
+              (1, 1), (-1, 1), (-1, -1), (1, -1))
+WEIGHTS = (4 / 9,) + (1 / 9,) * 4 + (1 / 36,) * 4
+CORNER_OFFSETS = (-0.04, 0, 0, 0, 0, 0.02, 0, 0.02, 0)
 
 
-def check(hou, reader, solver, frame, seeded):
+def moments(populations):
+    rho = sum(populations)
+    ux = sum(cx * f for (cx, _), f in zip(DIRECTIONS, populations)) / rho
+    uy = sum(cy * f for (_, cy), f in zip(DIRECTIONS, populations)) / rho
+    return rho, ux, uy
+
+
+def reference_shapes(seeded):
+    # Small independent reference for the fixed smoke fixture: dt=1, tau=2.
+    grid = {(x, y): WEIGHTS for y in range(NY) for x in range(NX)}
+    if seeded:
+        grid[NX - 1, NY - 1] = tuple(w + df for w, df in zip(WEIGHTS, CORNER_OFFSETS))
+    for step in range(3):
+        shape = {}
+        for (x, y), f in grid.items():
+            rho, ux, uy = moments(f)
+            shape[x, y] = (rho, 6 * ux, 6 * uy, 0.0, 0.25*x, 0.25*y, 0.0)
+        yield shape
+        if step == 2:
+            break
+        streamed = {cell: [0.0] * 9 for cell in grid}
+        for (x, y), f in grid.items():
+            rho, ux, uy = moments(f)
+            for q, ((cx, cy), w) in enumerate(zip(DIRECTIONS, WEIGHTS)):
+                cu = cx * ux + cy * uy
+                feq = w * rho * (1 + 3*cu + 4.5*cu*cu - 1.5*(ux*ux + uy*uy))
+                streamed[(x + cx) % NX, (y + cy) % NY][q] = (f[q] + feq) / 2
+        grid = streamed
+
+
+def snapshot(hou, reader, solver, frame):
     hou.setFrame(frame)
     geo = reader.geometry()
     errors = reader.errors() + solver.errors()
     if errors:
         raise RuntimeError(f"Frame {frame}: {'; '.join(errors)}")
     points = geo.points()
-    if len(points) != 48:
-        raise RuntimeError(f"Frame {frame}: expected 48 imported points, got {len(points)}")
-    seen = set()
+    if len(points) != NX * NY:
+        raise RuntimeError(f"Frame {frame}: expected {NX * NY} imported points, got {len(points)}")
+    rows = {}
     for p in points:
         x, y = (p.attribValue(attr) for attr in ("grid_x", "grid_y"))
-        if (x, y) in seen or not (0 <= x < 8 and 0 <= y < 6):
+        if (x, y) in rows or not (0 <= x < NX and 0 <= y < NY):
             raise RuntimeError(f"Frame {frame}: invalid or duplicate coordinate {(x, y)}")
-        seen.add((x, y))
-        got = (p.attribValue("density"), *p.attribValue("v"), *p.position())
-        want = (*expected(x, y, frame == 2, seeded), 0.25*x, 0.25*y, 0.0)
+        rows[x, y] = (p.attribValue("density"), *p.attribValue("v"), *p.position())
+    return rows
+
+
+def first_mismatch(rows, expected):
+    for cell, want in expected.items():
+        got = rows[cell]
         if not all(math.isclose(a, b, rel_tol=0, abs_tol=1e-5)
                    for a, b in zip(got, want, strict=True)):
-            raise RuntimeError(f"Frame {frame}, cell {(x, y)}: expected "
-                               f"(density, v, P) {want}, got {got}")
-    print(f"PASS frame {frame}: 48 points, density, velocity and positions", flush=True)
+            return f"cell {cell}: expected (density, v, P) {want}, got {got}"
+    return None
+
+
+def verify(hou, reader, solver, seeded):
+    reference = list(reference_shapes(seeded))
+    first = snapshot(hou, reader, solver, 1)
+    if not seeded:
+        for frame, rows in ((1, first), (2, snapshot(hou, reader, solver, 2))):
+            if error := first_mismatch(rows, reference[0]):
+                raise RuntimeError(f"Frame {frame}, equilibrium: {error}")
+            print(f"PASS frame {frame}: 48 equilibrium points", flush=True)
+        return
+
+    # The first DOP Import cook can expose the seed or the first advanced
+    # state. Require a whole-grid match, then exactly one further lattice step.
+    errors = [first_mismatch(first, reference[step]) for step in (0, 1)]
+    matches = [step for step, error in enumerate(errors) if error is None]
+    if len(matches) != 1:
+        raise RuntimeError(f"Frame 1 did not uniquely match seeded step 0 or 1: "
+                           f"step 0: {errors[0]}; step 1: {errors[1]}")
+    step = matches[0]
+    print(f"PASS frame 1: 48 points match seeded lattice step {step}", flush=True)
+    if error := first_mismatch(snapshot(hou, reader, solver, 2), reference[step + 1]):
+        raise RuntimeError(f"Frame 2, expected seeded lattice step {step + 1}: {error}")
+    print(f"PASS frame 2: 48 points match seeded lattice step {step + 1}", flush=True)
 
 
 def main():
@@ -165,8 +217,7 @@ def main():
     if any(output.with_suffix(s).exists() for s in (".hip", ".hiplc", ".hipnc")):
         parser.error(f"refusing to overwrite an existing scene named {output.stem}")
     reader, solver = setup(hou, seeded=not args.equilibrium)
-    for frame in (1, 2):
-        check(hou, reader, solver, frame, seeded=not args.equilibrium)
+    verify(hou, reader, solver, seeded=not args.equilibrium)
     hou.setFrame(1)
     hou.hipFile.save(str(output))
     print(f"Saved {hou.hipFile.path()}", flush=True)
