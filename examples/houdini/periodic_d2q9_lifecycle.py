@@ -94,6 +94,8 @@ def substeps(hou, _cache_dir):
     if startup1 != startup4:
         raise RuntimeError(f"startup mismatch at the same timestamp: lattice step "
                            f"{startup1} (1 substep) versus {startup4} (4 substeps)")
+    if startup1 != 0:
+        raise RuntimeError(f"simulation time zero should expose lattice step 0; got {startup1}")
     for frame in frames:
         require_match(rows4[frame], rows1[frame], f"substep equivalence, frame {frame}")
     print("PASS substeps: 1 and 4 substeps match at the same timestamps, frames 1–6",
@@ -182,29 +184,33 @@ def cache_continuation(hou, cache_dir):
 
 def independent_objects(hou, _cache_dir):
     dop, seeded_reader, solver = start_scene(hou)
-    main_input = solver.inputs()[0]
-    unseeded = dop.createNode("emptyobject", "lbm_unseeded")
-    parm(unseeded, "Object Name").set("lbm_unseeded")
-    parm(unseeded, "Activation").setExpression("$ST == 0", hou.exprLanguage.Hscript)
-    parm(unseeded, "Number of Objects").set(1)
-    parm(unseeded, "Solve on Creation Frame").set(1)
-
-    merge = dop.createNode("merge", "both_lbm_objects")
-    # Disabling relationship generation still merges the two object streams.
-    parm(merge, "Activation").set(0)
-    merge.setInput(0, main_input)
-    merge.setInput(1, unseeded)
-    solver.setInput(0, merge)
+    # Use one Empty Object DOP to create both objects. This distinguishes
+    # per-object solver state from whether two separate branches were merged.
+    seed_attach = solver.inputs()[0]
+    creator = seed_attach.inputs()[0]
+    parm(creator, "Object Name").set("lbm_grid_$SNOBJ")
+    parm(creator, "Number of Objects").set(2)
+    parm(seed_attach, "Group").set("lbm_grid_0")
+    parm(seeded_reader, "Objects").set("lbm_grid_0")
     unseeded_reader = hou.copyNodesTo((seeded_reader,), seeded_reader.parent())[0]
-    parm(unseeded_reader, "Objects").set("lbm_unseeded")
+    parm(unseeded_reader, "DOP Network").set(dop.path())
+    parm(unseeded_reader, "Objects").set("lbm_grid_1")
+    hou.setFrame(1)
+    parm(dop, "Reset Simulation").pressButton()
 
     frames = tuple(range(1, 7))
     reference = list(reference_shapes(True, max_step=12))
     rest = next(reference_shapes(False))
     seeded_rows = {}
     for frame in frames:
-        seeded_rows[frame] = snapshot(hou, seeded_reader, solver, frame)
-        require_match(snapshot(hou, unseeded_reader, solver, frame), rest,
+        try:
+            seeded_rows[frame] = snapshot(hou, seeded_reader, solver, frame)
+            unseeded_rows = snapshot(hou, unseeded_reader, solver, frame)
+        except RuntimeError as error:
+            objects = [(obj.name(), sorted(obj.subData().keys()))
+                       for obj in dop.simulation().objects()]
+            raise RuntimeError(f"{error}; DOP objects and subdata: {objects}") from error
+        require_match(unseeded_rows, rest,
                       f"unseeded object beside seeded object, frame {frame}")
         # Reading the other object must not alter or advance the first one.
         require_match(snapshot(hou, seeded_reader, solver, frame), seeded_rows[frame],

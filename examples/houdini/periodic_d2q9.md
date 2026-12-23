@@ -113,8 +113,9 @@ diagonal streams to `(6,4)`, and the resting offset stays at `(7,5)`.
 
 Compare the Geometry Spreadsheet at the initial state and after exactly
 one lattice step. Do not assume the first visible frame is the unadvanced state: in Houdini
-22.0.368, the headless DOP Import exposed the one-step corner signal on frame
-1. The second and third columns below describe the imported point attributes
+22.0.368, an earlier solver build exposed the one-step corner signal on
+frame 1. With the startup timing fix, the lifecycle test requires the
+unadvanced state at simulation time zero for both substep counts. The second and third columns below describe the imported point attributes
 after one lattice step, regardless of the displayed frame number:
 
 | Cell | `density` | `v` (Houdini units/second) |

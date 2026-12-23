@@ -1,6 +1,7 @@
 // Periodic D2Q9 DOP solver. State is owned by the DOP object's Geometry data.
 #include "lbm_substeps.h"
 
+#include <SIM/SIM_Engine.h>
 #include <SIM/SIM_Error.h>
 #include <SIM/SIM_Geometry.h>
 #include <SIM/SIM_SingleSolver.h>
@@ -18,6 +19,7 @@
 #include <UT/UT_DSOVersion.h>
 #include <UT/UT_IStream.h>
 #include <UT/UT_WorkBuffer.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -231,7 +233,7 @@ public:
 protected:
     explicit SIM_LBMSolver(const SIM_DataFactory *f) : SIM_SingleSolver(f), SIM_OptionsUser(this) {}
     ~SIM_LBMSolver() override = default;
-    SIM_Result solveSingleObjectSubclass(SIM_Engine &, SIM_Object &obj, SIM_ObjectArray &, const SIM_Time &dt, bool isnew) override {
+    SIM_Result solveSingleObjectSubclass(SIM_Engine &engine, SIM_Object &obj, SIM_ObjectArray &, const SIM_Time &dt, bool isnew) override {
         auto *state=SIM_DATA_GET(obj,"Geometry",SIM_LBMData);
         if (!state) state=SIM_DATA_CREATE(obj,"Geometry",SIM_LBMData,0);
         if (!state) return SIM_SOLVER_FAIL;
@@ -268,7 +270,19 @@ protected:
             }
             return SIM_SOLVER_SUCCESS;
         }
-        return state->advance(dt) ? SIM_SOLVER_SUCCESS : SIM_SOLVER_FAIL;
+        // Houdini can ask for a solve at creation time with a nonzero dt.
+        // Advance only the part of that interval after the object's birth.
+        // This makes time zero the same state for 1 or N DOP substeps.
+        const double seconds = dt;
+        const double end = engine.getSimulationTime();
+        const double birth = obj.getCreationTime();
+        if (!std::isfinite(seconds) || seconds < 0 || !std::isfinite(end)
+            || !std::isfinite(birth))
+            return SIM_SOLVER_FAIL;
+        const double elapsed = std::clamp(end - birth, 0.0, seconds);
+        if (elapsed == 0.0)
+            return SIM_SOLVER_SUCCESS;
+        return state->advance(elapsed) ? SIM_SOLVER_SUCCESS : SIM_SOLVER_FAIL;
     }
 private:
     static const SIM_DopDescription *getDescription() {
