@@ -1,0 +1,73 @@
+
+//-------------------------------------------------------------------------------
+// Build options
+//-------------------------------------------------------------------------------
+# Build with viewer
+cmake -S . -B build \
+  -DDPALBM_BUILD_VIEWER=ON
+
+cmake --build build -j
+
+------------
+# Core without image processing
+cmake -S . -B build-core \
+  -DDPALBM_BUILD_VIEWER=OFF
+
+cmake --build build-core -j
+
+
+//-------------------------------------------------------------------------------
+
+
+
+# Typical testing workflow:
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure --parallel
+
+
+configure:
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+
+build:
+cmake --build build -j$(nproc)
+
+
+run with unit
+ctest --test-dir build --output-on-failure
+
+run the gui
+./build/build/dpa_lbm_fluids
+
+//-------------------------------------------------------------------------------
+// HDK Development notes
+//-------------------------------------------------------------------------------
+
+
+# Setting up development for houdini hdk
+- initialize houdini environemnt in shell
+cd /opt/hfsX.Y.ZZZ   # Replace with your installed version
+source houdini_setup
+
+# Then to build:
+cmake -S . -B build-hdk \
+  -DDPALBM_BUILD_HDK=ON \
+  -DDPALBM_BUILD_VIEWER=OFF \
+  -DBUILD_TESTING=OFF \
+  -DCMAKE_PREFIX_PATH="$HFS/toolkit/cmake" \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+cmake --build build-hdk --target SOP_LBM -j --verbose
+
+
+/////////////////
+echo "$HFS"
+g++ --version
+
+# hdk headers and examples are under
+$HFS/toolkit/include
+$HFS/toolkit/samples
+
+
+
+
