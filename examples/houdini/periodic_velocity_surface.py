@@ -12,8 +12,8 @@ WEIGHTS = (4/9,) + (1/9,) * 4 + (1/36,) * 4
 # Native Grid SOP inputs are in XY, centered at the origin and one unit apart.
 # Both the seed and display grid convert coordinates, not point numbers, to IDs.
 GRID_COORDS = f"""
-i@grid_x = int(round(@P.x + {(N - 1) / 2}));
-i@grid_y = int(round(@P.y + {(N - 1) / 2}));
+i@grid_x = int(floor(@P.x + {N / 2}));
+i@grid_y = int(floor(@P.y + {N / 2}));
 i@lbm_cell = i@grid_x + {N} * i@grid_y;
 """
 SEED = GRID_COORDS + f"""
