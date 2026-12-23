@@ -23,6 +23,19 @@ This is a first-step smoke test, not the cache-reload or substep checks below.
 A local Houdini runtime and license are required; cloud validation cannot
 replace the first run against the target build.
 
+## Run the lifecycle checks without the GUI
+
+After the smoke scenes pass, reuse their isolated plug-ins with the same
+Houdini build. Pass the scratch directory printed by the smoke runner:
+
+    bash examples/houdini/run_periodic_lifecycle.sh /opt/hfs22.0.368 /tmp/wizardlbm.XXXXXX
+
+By default this runs reset/replay, equivalent elapsed time at different
+substep counts, .sim cache continuation, and two independent DOP objects.
+Use `--case reset-replay`, `--case substeps`, `--case cache-continuation`,
+or `--case independent-objects` to isolate a failure. These checks are
+separate from the smoke test and require a local Houdini runtime.
+
 ## 1. Make the periodic baseline
 
 1. Set project FPS to **24**. At object level create a **DOP Network** named

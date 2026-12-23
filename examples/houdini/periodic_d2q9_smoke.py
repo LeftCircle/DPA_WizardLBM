@@ -130,18 +130,19 @@ def moments(populations):
     return rho, ux, uy
 
 
-def reference_shapes(seeded):
+def reference_shapes(seeded, *, max_step=2, rate=24):
     # Small independent reference for the fixed smoke fixture: dt=1, tau=2.
     grid = {(x, y): WEIGHTS for y in range(NY) for x in range(NX)}
     if seeded:
         grid[NX - 1, NY - 1] = tuple(w + df for w, df in zip(WEIGHTS, CORNER_OFFSETS))
-    for step in range(3):
+    for step in range(max_step + 1):
         shape = {}
         for (x, y), f in grid.items():
             rho, ux, uy = moments(f)
-            shape[x, y] = (rho, 6 * ux, 6 * uy, 0.0, 0.25*x, 0.25*y, 0.0)
+            shape[x, y] = (rho, 0.25 * rate * ux, 0.25 * rate * uy,
+                           0.0, 0.25*x, 0.25*y, 0.0)
         yield shape
-        if step == 2:
+        if step == max_step:
             break
         streamed = {cell: [0.0] * 9 for cell in grid}
         for (x, y), f in grid.items():
