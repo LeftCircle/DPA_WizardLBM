@@ -20,7 +20,10 @@ def parm(node, label):
 
 
 def menu(node, label, choice):
-    p = parm(node, label)
+    set_menu(parm(node, label), choice)
+
+
+def set_menu(p, choice):
     for index, candidate in enumerate(p.menuLabels()):
         if normalized(candidate) == normalized(choice):
             try:
@@ -32,6 +35,25 @@ def menu(node, label, choice):
                 raise RuntimeError(f"{p.path()}: failed to select {choice!r}; got {selected!r}")
             return
     raise RuntimeError(f"{p.path()}: {choice!r} not in {p.menuLabels()}")
+
+
+def set_seed_source(node, sop_path):
+    # SOP Geometry has parmop_* controls with identical display labels.
+    # Set the actual parameters by their internal names, not the UI labels.
+    parameters = {
+        "usesoppath": 1,
+        "soppath": sop_path,
+        "usetransform": 0,
+        "dataname": "LBMInitialState",
+        "uniquedataname": 0,
+    }
+    handles = {name: node.parm(name) for name in (*parameters, "defaultparmop")}
+    missing = [name for name, p in handles.items() if p is None]
+    if missing:
+        raise RuntimeError(f"{node.path()}: missing SOP Geometry parameters: {', '.join(missing)}")
+    for name, value in parameters.items():
+        handles[name].set(value)
+    set_menu(handles["defaultparmop"], "Set Initial")
 
 
 def setup(hou, seeded):
@@ -64,11 +86,7 @@ def setup(hou, seeded):
             raise RuntimeError(f"{seed.path()}: expected 48 seed points; {seed.errors()}")
         geo = dop.createNode("sopgeo", "attach_seed")
         geo.setInput(0, empty)
-        for label, value in (("Use External SOP", 1), ("SOP Path", out_seed.path()),
-                             ("Use Object Transform", 0), ("Data Name", "LBMInitialState"),
-                             ("Unique Data Name", 0)):
-            parm(geo, label).set(value)
-        menu(geo, "Default Operation", "Set Initial")
+        set_seed_source(geo, out_seed.path())
         seed_obj.layoutChildren()
         upstream = geo
 
